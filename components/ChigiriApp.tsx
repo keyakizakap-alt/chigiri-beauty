@@ -14,6 +14,7 @@ import {
 } from "@/data/official-products";
 import { productDifference, productInsight } from "@/data/product-insights";
 import { budgetFromText } from "@/server/budget.mjs";
+import { shouldSuggestInventory } from "@/server/inventory-intent.mjs";
 import { assessConversation, buildLocalReply, isProposalRequestTurn, suggestedRepliesForAssistant } from "@/server/chat-engine";
 import type { ProductReviewEvidence, ReviewLinks } from "@/server/review-evidence";
 
@@ -875,6 +876,7 @@ export default function ChigiriApp({ viewer, signInPath, signOutPath, signInAvai
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
+        signal: AbortSignal.timeout(45000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stage,
@@ -889,12 +891,12 @@ export default function ChigiriApp({ viewer, signInPath, signOutPath, signInAvai
             askedKeys: askedContextKeys,
           },
         }),
-      });
-      let data = (await response.json().catch(() => ({}))) as { text?: string; recommendedProducts?: VerifiedProduct[]; recommendationReviews?: ProductReviewEvidence[]; conversationPhase?: ConversationPhase; suggestedReplies?: string[]; conversationFacts?: string[]; knownContextKeys?: string[]; askedContextKeys?: string[]; mode?: string };
+      }).catch(() => null);
+      let data = (await response?.json().catch(() => ({})) ?? {}) as { text?: string; recommendedProducts?: VerifiedProduct[]; recommendationReviews?: ProductReviewEvidence[]; conversationPhase?: ConversationPhase; suggestedReplies?: string[]; conversationFacts?: string[]; knownContextKeys?: string[]; askedContextKeys?: string[]; mode?: string };
       // A missing production integration must not turn a simple beauty question into
       // a dead end. This deterministic fallback contains no diagnosis and exposes no
       // secrets; personalized model output and product evidence remain server-owned.
-      if (!response.ok || !data.text?.trim()) {
+      if (!response?.ok || !data.text?.trim()) {
         const fallbackHistory = messages.map(({ role, text }) => ({ role, text })).slice(-60);
         const fallbackMemory = { knownKeys: knownContextKeys, askedKeys: askedContextKeys };
         const assessment = assessConversation(specialistId, visibleText, fallbackHistory, fallbackMemory);
@@ -912,7 +914,7 @@ export default function ChigiriApp({ viewer, signInPath, signOutPath, signInAvai
       const requestHistory = messages.map(({ role, text }) => ({ role, text })).slice(-60);
       const shouldOfferInventory = !["inventory", "budget", "complete"].includes(stage)
         && selectedIds.length === 0
-        && (isProposalRequestTurn(value, requestHistory) || /手持ち/.test(value))
+        && shouldSuggestInventory(value, requestHistory, isProposalRequestTurn(value, requestHistory))
         && ["align", "coach", "propose"].includes(data.conversationPhase ?? "understand");
       const nextStage: Stage = stage === "inventory"
         ? specialistId === "skin" ? "budget" : "complete"
